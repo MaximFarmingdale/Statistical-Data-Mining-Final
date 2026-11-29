@@ -6,6 +6,7 @@ output: pdf_document
 ---
 
 ```{r setup, include=FALSE}
+library(MASS)
 library(car)
 library(statmod)
 library(tweedie)
@@ -22,6 +23,7 @@ v_agg <- aggregate(ClaimAmount ~ IDpol, data = sev_data, FUN = sum)
 total_data <- merge(freq_data, v_agg, by = "IDpol", all.x = TRUE)
 total_data$ClaimAmount[is.na(total_data$ClaimAmount)] <- 0
 count <- nrow(total_data)
+total_data = subset(total_data, Exposure > 0)
 ```
 
 ## Summary Statistics
@@ -50,7 +52,7 @@ boxplot(total_data$Exposure,
         main = "Distibution of Exposure",
         ylab = "Exposure",
         col = "lightblue")
-cat(mean("The mean is ", total_data$Exposure), "\n")
+cat("The mean is ", mean(total_data$Exposure), "\n")
 cat("The median is ", median(total_data$Exposure), "\n")
 cat("The max is ", max(total_data$Exposure), "\n")
 cat("The variance is ", var(total_data$Exposure), "\n")
@@ -166,17 +168,27 @@ p_out <- tweedie_profile(
   p.vec = seq(1.1, 1.9, by = 0.1),
   do.plot = TRUE
 )
+
 best_p <- p_out$p.max
 set.seed(123)
 k <- 5
-folds <- sample(rep(1:k, length.out = nrow(train_data)))
+folds <- sample(rep(1:k, length.out = nrow(total_data)))
 tweedie_cv_dev  <- numeric(k)
 tweedie_cv_rmse <- numeric(k)
 for (i in 1:k) {
-  cv_train <- total_data[folds != i]
-  cv_valdation <- total_data[folds == i]
-  fit <- glm(ClaimAmount ~ DrivAge + VehAgeLog + BonusMalusLimit + DensityLog + VehPower + Exposure + VehBrand + VehGas + Region)
-  preds <- predict(fit, newdata = cv_val, type = "response")
-  
+  cv_train <- total_data[folds != i,]
+  cv_valdation <- total_data[folds == i,]
+  fit <- glm(ClaimAmount ~ DrivAge + VehAgeLog + BonusMalusLimit + DensityLog + VehPower + VehBrand + VehGas + Region + offset(log(Exposure)), data = total_data,  )
+  preds <- predict(fit, newdata = cv_valdation, type = "response")
 }
 ```
+To finish out this section we calculate the 5 fold score for tweedie model
+### Regular poisson model
+We fit a regular poisson for claim amount and a gamma for claimamount >0 and then muliply them together and use that to predict total claimamount(including zeros). We use 5-fold cross validatation using the same folds as tweedie to calculate RMSE. make sure not use area in either model.
+
+### Quasi poisson 
+Ill do this one later
+### Negative binomial 
+same as poisson but we use negative binomial instead of poisson. We can even use the same gamma model.
+
+then we make a table and compare the rmse scores and determine the best model
