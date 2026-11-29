@@ -41,7 +41,7 @@ cat("The percent of zero claims is ", percent_zero_claims, "\n")
 Var > Mean suggesting overdispersion for Poisson models of ClaimNb
 ### ClaimAmount
 ``` {r}
-cat(mean("The mean is ", total_data$ClaimAmount), "\n")
+cat("The mean is ", mean(total_data$ClaimAmount), "\n")
 cat("The median is ", median(total_data$ClaimAmount), "\n")
 cat("The max is ", max(total_data$ClaimAmount), "\n")
 cat("The variance is ", var(total_data$ClaimAmount), "\n")
