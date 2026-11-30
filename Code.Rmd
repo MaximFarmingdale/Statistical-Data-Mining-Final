@@ -154,17 +154,25 @@ vif_model <- glm(
 vif_results <- vif(vif_model)
 print(vif_results)
 ```
-There is extreme multicolinearity with Density and Area. This suggests that regularization methods may be effective.
+There is extreme multicolinearity with Density and Area. This suggests that regularization methods may be effective. We will also leave out Area in nonregularized models as area and density are linked.
 ## Model Creation
 
 ### Tweedie models
 ``` {r}
-#It takes too long on the full dataset so we use a limited dataset 
+sub_idx <- sample(seq_len(nrow(total_data)), size = 25000)
+sub_dataset <- total_data[sub_idx, ]
 set.seed(123)
+p_out <- tweedie.profile(
+  ClaimAmount ~ DrivAge + VehAgeLog + BonusMalusLimit + DensityLog + VehPower + VehBrand + VehGas + Region + offset(log(Exposure)),
+  data = sub_dataset,
+  p.vec = seq(1.1, 1.9, by = 0.1),
+  do.plot = TRUE
+)
+best_p <- p_out$p.max
 folds <- sample(rep(1:5, length.out = nrow(sub_dataset))) 
-tweedie_cv_dev  <- numeric(k)
-tweedie_cv_rmse <- numeric(k)
-for (i in 1:k) {
+tweedie_cv_dev  <- numeric(5)
+tweedie_cv_rmse <- numeric(5)
+for (i in 1:5) {
   cv_train <- sub_dataset[folds != i, ]
   cv_validation <- sub_dataset[folds == i, ]
   fit <- glm(ClaimAmount ~ DrivAge + VehAgeLog + BonusMalusLimit + DensityLog + VehPower + VehBrand + VehGas + Region + offset(log(Exposure)),
@@ -172,7 +180,6 @@ for (i in 1:k) {
     family = tweedie(var.power = best_p, link.power = 0)
   )
   preds <- predict(fit, newdata = cv_validation, type = "response")
-  preds <- pmax(preds, 1e-8)
   tweedie_cv_dev[i]  <- mean(tweedie.dev(cv_validation$ClaimAmount, preds, power = best_p))
   tweedie_cv_rmse[i] <- sqrt(mean((cv_validation$ClaimAmount - preds)^2))
 }
@@ -194,22 +201,27 @@ then we make a table and compare the rmse scores and determine the best model
 ```
 ### Ridge tweedie
 ``` {r}
+``` {r}
+
+```
+### Ridge tweedie
+``` {r}
 set.seed(123)
+sub_dataset$ExposureLog <- log(sub_dataset$Exposure) # since there are no offsets in this function
 
 x_sub <- model.matrix(
-  ~ DrivAge + VehAgeLog + BonusMalusLimit + DensityLog + VehPower + Area + VehBrand + VehGas + Region,
+  ~ DrivAge + VehAgeLog + BonusMalusLimit + DensityLog + VehPower + 
+    ExposureLog + Area + VehBrand + VehGas + Region,
   data = sub_dataset
 )[, -1]
-y_rate_sub   <- sub_dataset$ClaimAmount / sub_dataset$Exposure
-weights_sub  <- sub_dataset$Exposure^(2 - best_p)
-exposure_sub <- sub_dataset$Exposure
-claim_sub    <- sub_dataset$ClaimAmount
+
+claim_sub <- sub_dataset$ClaimAmount
+
 cv_ridge <- cv.HDtweedie(
   x = x_sub,
-  y = y_rate_sub,
+  y = claim_sub,
   p = best_p,
-  weights = weights_sub,
-  alpha = .01, #HDTweedie requires a non zero alpha
+  alpha = 0.01, # HDtweedie requires a non-zero alpha
   nfolds = 5
 )
 plot(cv_ridge)
@@ -217,34 +229,71 @@ best_lambda_ridge <- cv_ridge$lambda.min
 
 set.seed(123)
 
-ridge_cv_dev  <- numeric(k)
-ridge_cv_rmse <- numeric(k)
+ridge_cv_dev  <- numeric(5)
+ridge_cv_rmse <- numeric(5)
 
-for (i in 1:k) {
+for (i in 1:5) {
   train_idx <- which(folds != i)
   val_idx   <- which(folds == i)
+  
   m_ridge <- HDtweedie(
     x = x_sub[train_idx, ],
-    y = y_rate_sub[train_idx],
+    y = claim_sub[train_idx],
     p = best_p,
-    weights = weights_sub[train_idx],
-    alpha = .01,
+    alpha = 0.01,
     lambda = cv_ridge$lambda
   )
-  pred_rate <- as.numeric(predict(
+  
+  p_ridge <- as.numeric(predict(
     m_ridge,
     newx = x_sub[val_idx, ],
     s = best_lambda_ridge,
     type = "response"
   ))
-  p_ridge <- pmax(pred_rate * exposure_sub[val_idx], 1e-8)
   ridge_cv_dev[i]  <- mean(tweedie.dev(claim_sub[val_idx], p_ridge, power = best_p))
   ridge_cv_rmse[i] <- sqrt(mean((claim_sub[val_idx] - p_ridge)^2))
 }
+
 cat("Ridge 5-Fold Mean Deviance:", mean(ridge_cv_dev), "\n")
 cat("Ridge 5-Fold Mean RMSE :", mean(ridge_cv_rmse), "\n")
 ```
+```
 ### LASSO tweedie
 ```{r}
+set.seed(123)
 
+cv_lasso <- cv.HDtweedie(
+  x = x_sub,
+  y = claim_sub,
+  p = best_p,
+  alpha = 1,
+  nfolds = 5
+)
+plot(cv_lasso)
+best_lambda_lasso <- cv_lasso$lambda.min
+set.seed(123)
+lasso_cv_dev  <- numeric(5)
+lasso_cv_rmse <- numeric(5)
+for (i in 1:5) {
+  train_idx <- which(folds != i)
+  val_idx   <- which(folds == i)
+  m_lasso <- HDtweedie(
+    x = x_sub[train_idx, ],
+    y = claim_sub[train_idx],
+    p = best_p,
+    alpha = 1, 
+    lambda = cv_lasso$lambda
+  )
+  p_lasso <- as.numeric(predict(
+    m_lasso,
+    newx = x_sub[val_idx, ],
+    s = best_lambda_lasso,
+    type = "response"
+  ))
+  lasso_cv_dev[i]  <- mean(tweedie.dev(claim_sub[val_idx], p_lasso, power = best_p))
+  lasso_cv_rmse[i] <- sqrt(mean((claim_sub[val_idx] - p_lasso)^2))
+}
+
+cat("LASSO 5-Fold Mean Deviance:", mean(lasso_cv_dev), "\n")
+cat("LASSO 5-Fold Mean RMSE :", mean(lasso_cv_rmse), "\n")
 ```
