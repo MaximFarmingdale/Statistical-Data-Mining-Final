@@ -207,53 +207,53 @@ then we make a table and compare the rmse scores and determine the best model
 ``` {r}
 set.seed(123)
 
-# 1. Define pure premium (rate) and adjusted weights
-y_rate <- total_data$ClaimAmount / total_data$exposure
-adj_weights <- total_data$exposure^(2 - best_p)
-
-# 2. Subset weights to match sub_idx!
+x_sub <- model.matrix(
+  ~ DrivAge + VehAgeLog + BonusMalusLimit + DensityLog + VehPower + Area + VehBrand + VehGas + Region,
+  data = sub_dataset
+)[, -1]
+y_rate_sub   <- sub_dataset$ClaimAmount / sub_dataset$Exposure
+weights_sub  <- sub_dataset$Exposure^(2 - best_p)
+exposure_sub <- sub_dataset$Exposure
+claim_sub    <- sub_dataset$ClaimAmount
 cv_ridge <- cv.HDtweedie(
-  x = x_mat[sub_idx, ],
-  y = y_rate[sub_idx],
+  x = x_sub,
+  y = y_rate_sub,
   p = best_p,
-  weights = adj_weights[sub_idx],
-  alpha = 1e-4,
+  weights = weights_sub,
+  alpha = .01, #HDTweedie requires a non zero alpha
   nfolds = 5
 )
 plot(cv_ridge)
 best_lambda_ridge <- cv_ridge$lambda.min
 
-# Evaluate Ridge Tweedie across your main 5 folds
+set.seed(123)
+
 ridge_cv_dev  <- numeric(k)
 ridge_cv_rmse <- numeric(k)
 
 for (i in 1:k) {
   train_idx <- which(folds != i)
   val_idx   <- which(folds == i)
-  
-  # Fit on y_rate with adj_weights, using the full lambda sequence for stability
   m_ridge <- HDtweedie(
-    x = x_mat[train_idx, ],
-    y = y_rate[train_idx],
+    x = x_sub[train_idx, ],
+    y = y_rate_sub[train_idx],
     p = best_p,
-    weights = adj_weights[train_idx],
-    alpha = 1e-4,
+    weights = weights_sub[train_idx],
+    alpha = .01,
     lambda = cv_ridge$lambda
   )
-  
-  # Predict rate, then multiply by exposure to return to ClaimAmount scale
   pred_rate <- as.numeric(predict(
     m_ridge,
-    newx = x_mat[val_idx, ],
+    newx = x_sub[val_idx, ],
     s = best_lambda_ridge,
     type = "response"
   ))
-  p_ridge <- pmax(pred_rate * total_data$exposure[val_idx], 1e-8)
-  
-  # Compare on total ClaimAmount scale (or compare rate vs y_rate with weights)
-  ridge_cv_dev[i]  <- mean(tweedie.dev(total_data$ClaimAmount[val_idx], p_ridge, power = best_p))
-  ridge_cv_rmse[i] <- sqrt(mean((total_data$ClaimAmount[val_idx] - p_ridge)^2))
+  p_ridge <- pmax(pred_rate * exposure_sub[val_idx], 1e-8)
+  ridge_cv_dev[i]  <- mean(tweedie.dev(claim_sub[val_idx], p_ridge, power = best_p))
+  ridge_cv_rmse[i] <- sqrt(mean((claim_sub[val_idx] - p_ridge)^2))
 }
+cat("Ridge 5-Fold Mean Deviance:", mean(ridge_cv_dev), "\n")
+cat("Ridge 5-Fold Mean RMSE :", mean(ridge_cv_rmse), "\n")
 ```
 ### LASSO tweedie
 ```{r}
