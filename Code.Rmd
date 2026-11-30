@@ -351,3 +351,77 @@ for (i in 1:5) {
 cat("LASSO 5-Fold Mean Deviance:", mean(lasso_cv_dev), "\n")
 cat("LASSO 5-Fold Mean RMSE :", mean(lasso_cv_rmse), "\n")
 ```
+## Final comparison 
+``` {r}
+results_df <- data.frame(
+  Model = c(
+    "Standard Tweedie",
+    "Poisson + Gamma",
+    "NegBin + Gamma",
+    "Ridge Tweedie",
+    "LASSO Tweedie"
+  ),
+  Mean_Deviance = c(
+    mean(tweedie_cv_dev),
+    mean(poisson_gamma_cv_dev),
+    mean(nb_gamma_cv_dev),
+    mean(ridge_cv_dev),
+    mean(lasso_cv_dev)
+  ),
+  Mean_RMSE = c(
+    mean(tweedie_cv_rmse),
+    mean(poisson_gamma_cv_rmse),
+    mean(nb_gamma_cv_rmse),
+    mean(ridge_cv_rmse),
+    mean(lasso_cv_rmse)
+  )
+  
+)
+par(mfrow = c(1, 3), mar = c(8, 4, 3, 1))
+barplot(
+  results_df$Mean_Deviance,
+  names.arg = results_df$Model,
+  col = "steelblue",
+  las = 2,
+  cex.names = 0.85,
+  main = "Mean Tweedie Deviance",
+  ylab = "Deviance (Lower is Better)",
+)
+barplot(
+  results_df$Mean_RMSE,
+  names.arg = results_df$Model,
+  las = 2,
+  cex.names = 0.85,
+  col = "darkorange",
+  main = "Mean RMSE",
+  ylab = "RMSE (Lower is Better)",
+)
+filtered_results <- data.frame(
+  Model = c(
+    "Poisson + Gamma",
+    "Ridge Tweedie",
+    "LASSO Tweedie"
+  ),
+  Mean_Deviance = c(
+    mean(poisson_gamma_cv_dev),
+    mean(ridge_cv_dev),
+    mean(lasso_cv_dev)
+  ),
+  Mean_RMSE = c(
+    mean(poisson_gamma_cv_rmse),
+    mean(ridge_cv_rmse),
+    mean(lasso_cv_rmse)
+  )
+  
+)
+
+barplot(
+  filtered_results$Mean_Deviance,
+  names.arg = filtered_results$Model,
+  col = "steelblue",
+  las = 2,
+  cex.names = 0.85,
+  main = "Mean Tweedie Deviance",
+  ylab = "Deviance (Lower is Better)",
+)
+```
