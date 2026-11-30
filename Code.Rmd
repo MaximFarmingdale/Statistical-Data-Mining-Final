@@ -10,6 +10,7 @@ library(MASS)
 library(car)
 library(statmod)
 library(tweedie)
+library(HDtweedie)
 library(corrplot)
 knitr::opts_chunk$set(echo = TRUE)
 ```
@@ -160,35 +161,101 @@ There is extreme multicolinearity with Density and Area. This suggests that regu
 ``` {r}
 #It takes too long on the full dataset so we use a limited dataset for tweedie p selection
 set.seed(123)
-sub_idx <- sample(seq_len(nrow(total_data)), size = 25000)
+sub_idx <- sample(seq_len(nrow(total_data)), size = 2500)
 sub_dataset <- total_data[sub_idx, ]
-p_out <- tweedie_profile(
-  ClaimAmount ~ DrivAge + VehAgeLog + BonusMalusLimit + DensityLog + VehPower + Exposure + VehBrand + VehGas + Region,
+p_out <- tweedie.profile(
+  ClaimAmount ~ DrivAge + VehAgeLog + BonusMalusLimit + DensityLog + VehPower + VehBrand + VehGas + Region + offset(log(Exposure)),
   data = sub_dataset,
   p.vec = seq(1.1, 1.9, by = 0.1),
   do.plot = TRUE
 )
-
 best_p <- p_out$p.max
+
 set.seed(123)
 k <- 5
 folds <- sample(rep(1:k, length.out = nrow(total_data)))
 tweedie_cv_dev  <- numeric(k)
 tweedie_cv_rmse <- numeric(k)
 for (i in 1:k) {
-  cv_train <- total_data[folds != i,]
-  cv_valdation <- total_data[folds == i,]
-  fit <- glm(ClaimAmount ~ DrivAge + VehAgeLog + BonusMalusLimit + DensityLog + VehPower + VehBrand + VehGas + Region + offset(log(Exposure)), data = total_data,  )
-  preds <- predict(fit, newdata = cv_valdation, type = "response")
+  cv_train <- total_data[folds != i, ]
+  cv_validation <- total_data[folds == i, ]
+  
+  fit <- glm(
+    ClaimAmount ~ DrivAge + VehAgeLog + BonusMalusLimit + DensityLog + VehPower + VehBrand + VehGas + Region + offset(log(Exposure)),
+    data = cv_train,
+    family = tweedie(var.power = best_p, link.power = 0)
+  )
+  preds <- predict(fit, newdata = cv_validation, type = "response")
+  preds <- pmax(preds, 1e-8)
+  tweedie_cv_dev[i]  <- mean(tweedie.dev(cv_validation$ClaimAmount, preds, power = best_p))
+  tweedie_cv_rmse[i] <- sqrt(mean((cv_validation$ClaimAmount - preds)^2))
 }
 ```
 To finish out this section we calculate the 5 fold score for tweedie model
 ### Regular poisson model
 We fit a regular poisson for claim amount and a gamma for claimamount >0 and then muliply them together and use that to predict total claimamount(including zeros). We use 5-fold cross validatation using the same folds as tweedie to calculate RMSE. make sure not use area in either model.
 
-### Quasi poisson 
-Ill do this one later
 ### Negative binomial 
 same as poisson but we use negative binomial instead of poisson. We can even use the same gamma model.
 
 then we make a table and compare the rmse scores and determine the best model
+### Foward and Backward subset tweedie
+``` {r}
+
+```
+### Ridge tweedie
+``` {r}
+set.seed(123)
+
+# 1. Define pure premium (rate) and adjusted weights
+y_rate <- total_data$ClaimAmount / total_data$exposure
+adj_weights <- total_data$exposure^(2 - best_p)
+
+# 2. Subset weights to match sub_idx!
+cv_ridge <- cv.HDtweedie(
+  x = x_mat[sub_idx, ],
+  y = y_rate[sub_idx],
+  p = best_p,
+  weights = adj_weights[sub_idx],
+  alpha = 1e-4,
+  nfolds = 5
+)
+plot(cv_ridge)
+best_lambda_ridge <- cv_ridge$lambda.min
+
+# Evaluate Ridge Tweedie across your main 5 folds
+ridge_cv_dev  <- numeric(k)
+ridge_cv_rmse <- numeric(k)
+
+for (i in 1:k) {
+  train_idx <- which(folds != i)
+  val_idx   <- which(folds == i)
+  
+  # Fit on y_rate with adj_weights, using the full lambda sequence for stability
+  m_ridge <- HDtweedie(
+    x = x_mat[train_idx, ],
+    y = y_rate[train_idx],
+    p = best_p,
+    weights = adj_weights[train_idx],
+    alpha = 1e-4,
+    lambda = cv_ridge$lambda
+  )
+  
+  # Predict rate, then multiply by exposure to return to ClaimAmount scale
+  pred_rate <- as.numeric(predict(
+    m_ridge,
+    newx = x_mat[val_idx, ],
+    s = best_lambda_ridge,
+    type = "response"
+  ))
+  p_ridge <- pmax(pred_rate * total_data$exposure[val_idx], 1e-8)
+  
+  # Compare on total ClaimAmount scale (or compare rate vs y_rate with weights)
+  ridge_cv_dev[i]  <- mean(tweedie.dev(total_data$ClaimAmount[val_idx], p_ridge, power = best_p))
+  ridge_cv_rmse[i] <- sqrt(mean((total_data$ClaimAmount[val_idx] - p_ridge)^2))
+}
+```
+### LASSO tweedie
+```{r}
+
+```
