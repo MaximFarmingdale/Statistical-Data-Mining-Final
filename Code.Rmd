@@ -257,7 +257,6 @@ for (i in 1:5) {
 cat("Ridge 5-Fold Mean Deviance:", mean(ridge_cv_dev), "\n")
 cat("Ridge 5-Fold Mean RMSE :", mean(ridge_cv_rmse), "\n")
 ```
-```
 ### LASSO tweedie
 ```{r}
 set.seed(123)
