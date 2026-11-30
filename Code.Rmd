@@ -159,13 +159,12 @@ There is extreme multicolinearity with Density and Area. This suggests that regu
 
 ### Tweedie models
 ``` {r}
-
+set.seed(123)
 sub_idx <- sample(seq_len(nrow(total_data)), size = 25000)
 sub_dataset <- total_data[sub_idx, ]
 # converting categorical columns to factors 
 cat_cols <- c("Area", "VehBrand", "VehGas", "Region")
 sub_dataset[cat_cols] <- lapply(sub_dataset[cat_cols], factor)
-set.seed(123)
 p_out <- tweedie.profile(
   ClaimAmount ~ DrivAge + VehAgeLog + BonusMalusLimit + DensityLog + VehPower + VehBrand + VehGas + Region + offset(log(Exposure)),
   data = sub_dataset,
@@ -225,9 +224,37 @@ cat("Poisson + Gamma 5-Fold Mean RMSE    :", mean(poisson_gamma_cv_rmse), "\n")
 ```
 
 ### Negative binomial 
-same as poisson but we use negative binomial instead of poisson. We can even use the same gamma model.
 
-then we make a table and compare the rmse scores and determine the best model
+``` {r}
+nb_gamma_cv_dev  <- numeric(5)
+nb_gamma_cv_rmse <- numeric(5)
+
+for (i in 1:5) {
+  cv_train <- sub_dataset[folds != i, ]
+  cv_validation <- sub_dataset[folds == i, ]
+  nb_fit <- glm.nb(
+    ClaimNb ~ DrivAge + VehAgeLog + BonusMalusLimit + DensityLog + VehPower + 
+      VehBrand + VehGas + Region + offset(log(Exposure)),
+    data = cv_train
+  )
+  
+  gamma_fit <- glm(
+    (pmax(ClaimAmount, 1) / pmax(ClaimNb, 1)) ~ DrivAge + VehAgeLog + BonusMalusLimit + 
+      DensityLog + VehPower + VehBrand + VehGas + Region,
+    data = cv_train,
+    weights = as.numeric(ClaimAmount > 0),
+    family = Gamma(link = "log")
+  )
+  pred_freq <- predict(nb_fit, newdata = cv_validation, type = "response")
+  pred_sev  <- predict(gamma_fit, newdata = cv_validation, type = "response")
+  preds     <- pred_freq * pred_sev
+  nb_gamma_cv_dev[i]  <- mean(tweedie.dev(cv_validation$ClaimAmount, preds, power = best_p))
+  nb_gamma_cv_rmse[i] <- sqrt(mean((cv_validation$ClaimAmount - preds)^2))
+}
+
+cat("Negative Binomial + Gamma 5-Fold Mean Deviance:", mean(nb_gamma_cv_dev), "\n")
+cat("Negative Binomial + Gamma 5-Fold Mean RMSE:", mean(nb_gamma_cv_rmse), "\n")
+```
 ### Foward and Backward subset tweedie
 ``` {r}
 
@@ -249,7 +276,7 @@ cv_ridge <- cv.HDtweedie(
   x = x_sub,
   y = claim_sub,
   p = best_p,
-  alpha = 0.01, # HDtweedie requires a non-zero alpha
+  alpha = 0.01, # HDtweedie requires a non-zero alpha for some reason
   nfolds = 5
 )
 plot(cv_ridge)
