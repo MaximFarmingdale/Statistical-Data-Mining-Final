@@ -159,29 +159,15 @@ There is extreme multicolinearity with Density and Area. This suggests that regu
 
 ### Tweedie models
 ``` {r}
-#It takes too long on the full dataset so we use a limited dataset for tweedie p selection
+#It takes too long on the full dataset so we use a limited dataset 
 set.seed(123)
-sub_idx <- sample(seq_len(nrow(total_data)), size = 2500)
-sub_dataset <- total_data[sub_idx, ]
-p_out <- tweedie.profile(
-  ClaimAmount ~ DrivAge + VehAgeLog + BonusMalusLimit + DensityLog + VehPower + VehBrand + VehGas + Region + offset(log(Exposure)),
-  data = sub_dataset,
-  p.vec = seq(1.1, 1.9, by = 0.1),
-  do.plot = TRUE
-)
-best_p <- p_out$p.max
-
-set.seed(123)
-k <- 5
-folds <- sample(rep(1:k, length.out = nrow(total_data)))
+folds <- sample(rep(1:5, length.out = nrow(sub_dataset))) 
 tweedie_cv_dev  <- numeric(k)
 tweedie_cv_rmse <- numeric(k)
 for (i in 1:k) {
-  cv_train <- total_data[folds != i, ]
-  cv_validation <- total_data[folds == i, ]
-  
-  fit <- glm(
-    ClaimAmount ~ DrivAge + VehAgeLog + BonusMalusLimit + DensityLog + VehPower + VehBrand + VehGas + Region + offset(log(Exposure)),
+  cv_train <- sub_dataset[folds != i, ]
+  cv_validation <- sub_dataset[folds == i, ]
+  fit <- glm(ClaimAmount ~ DrivAge + VehAgeLog + BonusMalusLimit + DensityLog + VehPower + VehBrand + VehGas + Region + offset(log(Exposure)),
     data = cv_train,
     family = tweedie(var.power = best_p, link.power = 0)
   )
@@ -190,6 +176,9 @@ for (i in 1:k) {
   tweedie_cv_dev[i]  <- mean(tweedie.dev(cv_validation$ClaimAmount, preds, power = best_p))
   tweedie_cv_rmse[i] <- sqrt(mean((cv_validation$ClaimAmount - preds)^2))
 }
+
+cat("Tweedie 5-Fold Mean Deviance :", mean(tweedie_cv_dev), "\n")
+cat("Tweedie 5-Fold Mean RMSE :", mean(tweedie_cv_rmse), "\n")
 ```
 To finish out this section we calculate the 5 fold score for tweedie model
 ### Regular poisson model
