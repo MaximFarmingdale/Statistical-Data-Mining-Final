@@ -5,13 +5,13 @@ date: "2026-11-24"
 output: pdf_document
 ---
 
+
 ```{r setup, include=FALSE}
 library(MASS)
 library(car)
-library(statmod)
-library(tweedie)
-library(HDtweedie)
 library(corrplot)
+library(nnet)     # For multinomial logistic regression
+library(caret)    # For stratified train/test splitting and confusion matrices
 knitr::opts_chunk$set(echo = TRUE)
 ```
 # Final Project
@@ -23,42 +23,13 @@ sev_data <- read.csv("data/freMTPL2sev.csv")
 v_agg <- aggregate(ClaimAmount ~ IDpol, data = sev_data, FUN = sum)
 total_data <- merge(freq_data, v_agg, by = "IDpol", all.x = TRUE)
 total_data$ClaimAmount[is.na(total_data$ClaimAmount)] <- 0
+total_data <- subset(total_data, Exposure > 0)
 count <- nrow(total_data)
-total_data = subset(total_data, Exposure > 0)
 ```
+### Bonus Malus
+Bonus Malus is a measure by the french government to measure the risk of the driver. All driver start at 100 and for each year someone does not have an accident it is multiplied by .95. The lowest score is 50. After every responsible accident the score is multiplied by 1.25. The lowest the score can go is 50 and the highest is 3.5. your score is considered a bonus if it is below 100 and a malus if it is higher than one.
+https://www.service-public.gouv.fr/particuliers/vosdroits/F2655?lang=en
 
-## Summary Statistics
-### ClaimNb
-``` {r}
-cat("The mean is ", mean( total_data$ClaimNb), "\n")
-cat("The median is ", median(total_data$ClaimNb), "\n")
-cat("The max is ", max(total_data$ClaimNb), "\n")
-cat("The variance is ", var(total_data$ClaimNb), "\n")
-num_zero_claims <- sum(total_data$ClaimNb == 0)
-cat("The number of zero claims is", num_zero_claims, "\n")
-percent_zero_claims <- num_zero_claims / count
-cat("The percent of zero claims is ", percent_zero_claims, "\n")
-```
-Var > Mean suggesting overdispersion for Poisson models of ClaimNb
-### ClaimAmount
-``` {r}
-cat("The mean is ", mean(total_data$ClaimAmount), "\n")
-cat("The median is ", median(total_data$ClaimAmount), "\n")
-cat("The max is ", max(total_data$ClaimAmount), "\n")
-cat("The variance is ", var(total_data$ClaimAmount), "\n")
-```
-### Exposure
-``` {r}
-boxplot(total_data$Exposure,
-        main = "Distibution of Exposure",
-        ylab = "Exposure",
-        col = "lightblue")
-cat("The mean is ", mean(total_data$Exposure), "\n")
-cat("The median is ", median(total_data$Exposure), "\n")
-cat("The max is ", max(total_data$Exposure), "\n")
-cat("The variance is ", var(total_data$Exposure), "\n")
-```
-### Continuous Data
 ``` {r}
 summarize_continuous <- function(df, var_name) {
   x <- df[[var_name]]
@@ -77,13 +48,31 @@ summarize_continuous <- function(df, var_name) {
           main = paste("Log-Transformed:", var_name),
           ylab = paste0("log(", var_name, " + 1)"),
           col = "lightgreen")
-  }
-cont_vars <- c("DrivAge", "VehAge", "BonusMalus", "Density", "VehPower")
+}
+summarize_continuous(total_data, "BonusMalus")
+cat("The percent of drivers at 50 BonusMalus is ", (sum(total_data$BonusMalus == 50, na.rm = TRUE) / nrow(total_data)) * 100, "%\n", sep = "")
+
+```
+The majority of drivers have a BonusMalus of 50, We will then use 50 as a class for a good score, 50-100 as a moderate score and > 100 as a bad score
+### Exposure
+``` {r}
+boxplot(total_data$Exposure,
+        main = "Distibution of Exposure",
+        ylab = "Exposure",
+        col = "lightblue")
+cat("The mean is ", mean(total_data$Exposure), "\n")
+cat("The median is ", median(total_data$Exposure), "\n")
+cat("The max is ", max(total_data$Exposure), "\n")
+cat("The variance is ", var(total_data$Exposure), "\n")
+```
+### Continuous Data
+``` {r}
+
+cont_vars <- c("DrivAge", "VehAge", "ClaimAmount", "Density", "VehPower")
 
 for (v in cont_vars) {
   summarize_continuous(total_data, v)
 }
-cat("\n BonusMalas min is", min(total_data$BonusMalus), "\n")
 ```
 VehAge and Density seem to have very right skewed box plot which improve greatly after a log transformation. BonusMalus is right shewed in both the normal and log transformed box plots, Looking at a Swiss Actuarial Society paper(page 13) it seems that their approach to BonusMalus was to cap it at 150. 
 ``` {r}
@@ -111,484 +100,11 @@ summarize_categorical <- function(df, var_name) {
   
   print(summary_df, row.names = FALSE)
 }
-cat_vars <- c("Area", "VehBrand", "VehGas", "Region")
+cat_vars <- c("Area", "VehBrand", "VehGas", "Region", "ClaimNb")
 
 for (v in cat_vars) {
   summarize_categorical(total_data, v)
 }
 ```
   Area is a categorical variable with highly rural areas being the first few letters such as A and B and highly urban areas as E, F being the last letter and the letters in between representing the inbetween those categories Area B has a much higher rate of claim amounts while most other areas are similar in that aspect. Claim rates seem to generally increase as the area gets more urban. 
-# summarize the rest of this please
-### General Analysis
-``` {r}
-pred_vars <- total_data[, c("DrivAge", "VehAgeLog", "BonusMalusLimit", "DensityLog", "VehPower", "Exposure")]
 
-cat("\n------------ The correlation matrix is ------------\n")
-corr_matrix <- cor(pred_vars, use = "complete.obs")
-print(corr_matrix)
-cat("\n------------ The correlation with ClaimAmount is ------------\n")
-corr_claim_amount <- cor(pred_vars, total_data$ClaimAmount, use = "complete.obs")
-print(corr_claim_amount)
-cat("\n------------ The correlation with ClaimNb is ------------\n")
-corr_claim_num <- cor(pred_vars, total_data$ClaimNb, use = "complete.obs")
-print(corr_claim_num)
-corrplot(corr_matrix,
-         method = "color",
-         type = "upper"
-         )
-corrplot(corr_claim_amount,
-         method = "color"
-         )
-corrplot(corr_claim_num,
-         method = "color"
-         )
-```
-It seems that BonusMalus is moderately negatively correlated with DrivAge, other than that the risk of multicollinearity  seems quite low. However we should check the VIF scores
-``` {r}
-#creating model just to use the vif function
-vif_model <- glm(
-  ClaimNb ~ DrivAge + VehAgeLog + BonusMalusLimit + DensityLog + VehPower + Exposure + Area + VehBrand + VehGas + Region,
-  data = total_data,
-  family = poisson(link = "log")
-)
-vif_results <- vif(vif_model)
-print(vif_results)
-```
-There is extreme multicolinearity with Density and Area. This suggests that regularization methods may be effective. We will also leave out Area in nonregularized models as area and density are linked.
-## Model Creation
-
-### Tweedie models
-``` {r}
-set.seed(123)
-sub_idx <- sample(seq_len(nrow(total_data)), size = 25000)
-sub_dataset <- total_data[sub_idx, ]
-# converting categorical columns to factors 
-cat_cols <- c("Area", "VehBrand", "VehGas", "Region")
-sub_dataset[cat_cols] <- lapply(sub_dataset[cat_cols], factor)
-p_out <- tweedie.profile(
-  ClaimAmount ~ DrivAge + VehAgeLog + BonusMalusLimit + DensityLog + VehPower + VehBrand + VehGas + Region + offset(log(Exposure)),
-  data = sub_dataset,
-  p.vec = seq(1.1, 1.9, by = 0.1),
-  do.plot = TRUE
-)
-best_p <- p_out$p.max
-folds <- sample(rep(1:5, length.out = nrow(sub_dataset))) 
-tweedie_cv_dev  <- numeric(5)
-tweedie_cv_rmse <- numeric(5)
-for (i in 1:5) {
-  cv_train <- sub_dataset[folds != i, ]
-  cv_validation <- sub_dataset[folds == i, ]
-  fit <- glm(ClaimAmount ~ DrivAge + VehAgeLog + BonusMalusLimit + DensityLog + VehPower + VehBrand + VehGas + Region + offset(log(Exposure)),
-    data = cv_train,
-    family = tweedie(var.power = best_p, link.power = 0)
-  )
-  preds <- predict(fit, newdata = cv_validation, type = "response")
-  tweedie_cv_dev[i]  <- mean(tweedie.dev(cv_validation$ClaimAmount, preds, power = best_p))
-  tweedie_cv_rmse[i] <- sqrt(mean((cv_validation$ClaimAmount - preds)^2))
-}
-
-cat("Tweedie 5-Fold Mean Deviance:", mean(tweedie_cv_dev), "\n")
-cat("Tweedie 5-Fold Mean RMSE :", mean(tweedie_cv_rmse), "\n")
-```
-To finish out this section we calculate the 5 fold score for tweedie model
-
-### Regular poisson model
-``` {r}
-poisson_gamma_cv_dev  <- numeric(5)
-poisson_gamma_cv_rmse <- numeric(5)
-
-for (i in 1:5) {
-  cv_train <- sub_dataset[folds != i, ]
-  cv_validation <- sub_dataset[folds == i, ]
-  poisson_fit <- glm(
-    ClaimNb ~ DrivAge + VehAgeLog + BonusMalusLimit + DensityLog + VehPower + VehBrand + VehGas + Region + offset(log(Exposure)),
-    data = cv_train,
-    family = poisson(link = "log")
-  )
-  poisson_train <- subset(cv_train, ClaimAmount > 0)
-  gamma_fit <- glm(
-  (pmax(ClaimAmount, 1) / pmax(ClaimNb, 1)) ~ DrivAge + VehAgeLog + BonusMalusLimit + 
-    DensityLog + VehPower + VehBrand + VehGas + Region,
-  data = cv_train,
-  weights = as.numeric(ClaimAmount > 0),
-  family = Gamma(link = "log")
-)
-  pred_freq <- predict(poisson_fit, newdata = cv_validation, type = "response")
-  pred_sev  <- predict(gamma_fit, newdata = cv_validation, type = "response")
-  preds     <- pred_freq * pred_sev
-  
-  poisson_gamma_cv_dev[i]  <- mean(tweedie.dev(cv_validation$ClaimAmount, preds, power = best_p))
-  poisson_gamma_cv_rmse[i] <- sqrt(mean((cv_validation$ClaimAmount - preds)^2))
-}
-cat("Poisson + Gamma 5-Fold Mean Deviance:", mean(poisson_gamma_cv_dev), "\n")
-cat("Poisson + Gamma 5-Fold Mean RMSE    :", mean(poisson_gamma_cv_rmse), "\n")
-```
-
-### Negative binomial 
-
-``` {r}
-nb_gamma_cv_dev  <- numeric(5)
-nb_gamma_cv_rmse <- numeric(5)
-
-for (i in 1:5) {
-  cv_train <- sub_dataset[folds != i, ]
-  cv_validation <- sub_dataset[folds == i, ]
-  nb_fit <- glm.nb(
-    ClaimNb ~ DrivAge + VehAgeLog + BonusMalusLimit + DensityLog + VehPower + 
-      VehBrand + VehGas + Region + offset(log(Exposure)),
-    data = cv_train
-  )
-  
-  gamma_fit <- glm(
-    (pmax(ClaimAmount, 1) / pmax(ClaimNb, 1)) ~ DrivAge + VehAgeLog + BonusMalusLimit + 
-      DensityLog + VehPower + VehBrand + VehGas + Region,
-    data = cv_train,
-    weights = as.numeric(ClaimAmount > 0),
-    family = Gamma(link = "log")
-  )
-  pred_freq <- predict(nb_fit, newdata = cv_validation, type = "response")
-  pred_sev  <- predict(gamma_fit, newdata = cv_validation, type = "response")
-  preds     <- pred_freq * pred_sev
-  nb_gamma_cv_dev[i]  <- mean(tweedie.dev(cv_validation$ClaimAmount, preds, power = best_p))
-  nb_gamma_cv_rmse[i] <- sqrt(mean((cv_validation$ClaimAmount - preds)^2))
-}
-
-cat("Negative Binomial + Gamma 5-Fold Mean Deviance:", mean(nb_gamma_cv_dev), "\n")
-cat("Negative Binomial + Gamma 5-Fold Mean RMSE:", mean(nb_gamma_cv_rmse), "\n")
-```
-### Forward and Backward Subset Tweedie
-```{r forward-backward-tweedie}
-# Candidate predictors from the standard Tweedie model
-candidate_terms <- c(
-  "DrivAge", "VehAgeLog", "BonusMalusLimit", "DensityLog",
-  "VehPower", "VehBrand", "VehGas", "Region"
-)
-
-# Build a Tweedie formula for whichever predictors are selected
-make_tw_formula <- function(terms) {
-  rhs <- c(terms, "offset(log(Exposure))")
-  as.formula(paste("ClaimAmount ~", paste(rhs, collapse = " + ")))
-}
-
-# Calculate inner-fold Tweedie deviance for one predictor set
-inner_tw_deviance <- function(terms, data, inner_folds, p) {
-  deviance_scores <- numeric(3)
-  formula <- make_tw_formula(terms)
-
-  for (j in 1:3) {
-    inner_train <- data[inner_folds != j, ]
-    inner_valid <- data[inner_folds == j, ]
-
-    fit <- glm(
-      formula,
-      data = inner_train,
-      family = tweedie(var.power = p, link.power = 0)
-    )
-
-    predictions <- predict(fit, newdata = inner_valid, type = "response")
-
-    deviance_scores[j] <- mean(
-      tweedie.dev(inner_valid$ClaimAmount, predictions, power = p)
-    )
-  }
-
-  mean(deviance_scores)
-}
-
-# Greedy forward or backward search using inner-fold deviance
-select_tw_terms <- function(direction, data, inner_folds, p) {
-  if (direction == "forward") {
-    selected <- character(0)
-  } else {
-    selected <- candidate_terms
-  }
-
-  current_deviance <- inner_tw_deviance(
-    selected, data, inner_folds, p
-  )
-
-  repeat {
-    if (direction == "forward") {
-      remaining <- setdiff(candidate_terms, selected)
-      possible_sets <- lapply(remaining, function(term) c(selected, term))
-    } else {
-      possible_sets <- lapply(
-        selected,
-        function(term) setdiff(selected, term)
-      )
-    }
-
-    if (length(possible_sets) == 0) break
-
-    possible_deviances <- vapply(
-      possible_sets,
-      function(terms) {
-        inner_tw_deviance(terms, data, inner_folds, p)
-      },
-      numeric(1)
-    )
-
-    best <- which.min(possible_deviances)
-
-    # Stop if adding/removing a predictor does not improve deviance
-    if (possible_deviances[best] >= current_deviance) break
-
-    selected <- possible_sets[[best]]
-    current_deviance <- possible_deviances[best]
-  }
-
-  selected
-}
-
-# Store the five outer-fold scores for each method
-forward_cv_dev <- numeric(5)
-forward_cv_rmse <- numeric(5)
-backward_cv_dev <- numeric(5)
-backward_cv_rmse <- numeric(5)
-
-for (i in 1:5) {
-  # Use the existing outer folds from the standard Tweedie model
-  cv_train <- sub_dataset[folds != i, ]
-  cv_validation <- sub_dataset[folds == i, ]
-
-  # Make inner folds only from this outer training set
-  set.seed(100 + i)
-  inner_folds <- sample(rep(1:3, length.out = nrow(cv_train)))
-
-  # Forward selection: choose predictors, fit on outer training data
-  forward_terms <- select_tw_terms(
-    "forward", cv_train, inner_folds, best_p
-  )
-
-  forward_fit <- glm(
-    make_tw_formula(forward_terms),
-    data = cv_train,
-    family = tweedie(var.power = best_p, link.power = 0)
-  )
-
-  forward_predictions <- predict(
-    forward_fit,
-    newdata = cv_validation,
-    type = "response"
-  )
-
-  forward_cv_dev[i] <- mean(
-    tweedie.dev(
-      cv_validation$ClaimAmount,
-      forward_predictions,
-      power = best_p
-    )
-  )
-
-  forward_cv_rmse[i] <- sqrt(
-    mean((cv_validation$ClaimAmount - forward_predictions)^2)
-  )
-
-  # Backward selection: choose predictors, fit on outer training data
-  backward_terms <- select_tw_terms(
-    "backward", cv_train, inner_folds, best_p
-  )
-
-  backward_fit <- glm(
-    make_tw_formula(backward_terms),
-    data = cv_train,
-    family = tweedie(var.power = best_p, link.power = 0)
-  )
-
-  backward_predictions <- predict(
-    backward_fit,
-    newdata = cv_validation,
-    type = "response"
-  )
-
-  backward_cv_dev[i] <- mean(
-    tweedie.dev(
-      cv_validation$ClaimAmount,
-      backward_predictions,
-      power = best_p
-    )
-  )
-
-  backward_cv_rmse[i] <- sqrt(
-    mean((cv_validation$ClaimAmount - backward_predictions)^2)
-  )
-}
-
-cat("Forward Tweedie mean deviance:", mean(forward_cv_dev), "\n")
-cat("Forward Tweedie mean RMSE:", mean(forward_cv_rmse), "\n")
-cat("Backward Tweedie mean deviance:", mean(backward_cv_dev), "\n")
-cat("Backward Tweedie mean RMSE:", mean(backward_cv_rmse), "\n")
-```
-
-
-### Ridge tweedie
-``` {r}
-set.seed(123)
-sub_dataset$ExposureLog <- log(sub_dataset$Exposure) # since there are no offsets in this function
-
-x_sub <- model.matrix(
-  ~ DrivAge + VehAgeLog + BonusMalusLimit + DensityLog + VehPower + 
-    ExposureLog + Area + VehBrand + VehGas + Region,
-  data = sub_dataset
-)[, -1]
-
-claim_sub <- sub_dataset$ClaimAmount
-
-cv_ridge <- cv.HDtweedie(
-  x = x_sub,
-  y = claim_sub,
-  p = best_p,
-  alpha = 0.01, # HDtweedie requires a non-zero alpha for some reason
-  nfolds = 5
-)
-plot(cv_ridge)
-best_lambda_ridge <- cv_ridge$lambda.min
-
-set.seed(123)
-
-ridge_cv_dev  <- numeric(5)
-ridge_cv_rmse <- numeric(5)
-
-for (i in 1:5) {
-  train_idx <- which(folds != i)
-  val_idx   <- which(folds == i)
-  
-  m_ridge <- HDtweedie(
-    x = x_sub[train_idx, ],
-    y = claim_sub[train_idx],
-    p = best_p,
-    alpha = 0.01,
-    lambda = cv_ridge$lambda
-  )
-  
-  p_ridge <- as.numeric(predict(
-    m_ridge,
-    newx = x_sub[val_idx, ],
-    s = best_lambda_ridge,
-    type = "response"
-  ))
-  ridge_cv_dev[i]  <- mean(tweedie.dev(claim_sub[val_idx], p_ridge, power = best_p))
-  ridge_cv_rmse[i] <- sqrt(mean((claim_sub[val_idx] - p_ridge)^2))
-}
-
-cat("Ridge 5-Fold Mean Deviance:", mean(ridge_cv_dev), "\n")
-cat("Ridge 5-Fold Mean RMSE :", mean(ridge_cv_rmse), "\n")
-```
-### LASSO tweedie
-```{r}
-set.seed(123)
-
-cv_lasso <- cv.HDtweedie(
-  x = x_sub,
-  y = claim_sub,
-  p = best_p,
-  alpha = 1,
-  nfolds = 5
-)
-plot(cv_lasso)
-best_lambda_lasso <- cv_lasso$lambda.min
-set.seed(123)
-lasso_cv_dev  <- numeric(5)
-lasso_cv_rmse <- numeric(5)
-for (i in 1:5) {
-  train_idx <- which(folds != i)
-  val_idx   <- which(folds == i)
-  m_lasso <- HDtweedie(
-    x = x_sub[train_idx, ],
-    y = claim_sub[train_idx],
-    p = best_p,
-    alpha = 1, 
-    lambda = cv_lasso$lambda
-  )
-  p_lasso <- as.numeric(predict(
-    m_lasso,
-    newx = x_sub[val_idx, ],
-    s = best_lambda_lasso,
-    type = "response"
-  ))
-  lasso_cv_dev[i]  <- mean(tweedie.dev(claim_sub[val_idx], p_lasso, power = best_p))
-  lasso_cv_rmse[i] <- sqrt(mean((claim_sub[val_idx] - p_lasso)^2))
-}
-
-cat("LASSO 5-Fold Mean Deviance:", mean(lasso_cv_dev), "\n")
-cat("LASSO 5-Fold Mean RMSE :", mean(lasso_cv_rmse), "\n")
-```
-## Final comparison 
-``` {r}
-results_df <- data.frame(
-  Model = c(
-    "Standard Tweedie",
-    "Forward Tweedie",
-    "Backward Tweedie",
-    "Poisson + Gamma",
-    "NegBin + Gamma",
-    "Ridge Tweedie",
-    "LASSO Tweedie"
-  ),
-  Mean_Deviance = c(
-    mean(tweedie_cv_dev),
-    mean(forward_cv_dev),
-    mean(backward_cv_dev),
-    mean(poisson_gamma_cv_dev),
-    mean(nb_gamma_cv_dev),
-    mean(ridge_cv_dev),
-    mean(lasso_cv_dev)
-  ),
-  Mean_RMSE = c(
-    mean(tweedie_cv_rmse),
-    mean(forward_cv_rmse),
-    mean(backward_cv_rmse),
-    mean(poisson_gamma_cv_rmse),
-    mean(nb_gamma_cv_rmse),
-    mean(ridge_cv_rmse),
-    mean(lasso_cv_rmse)
-  )
-)
-par(mfrow = c(1, 3), mar = c(8, 4, 3, 1))
-barplot(
-  results_df$Mean_Deviance,
-  names.arg = results_df$Model,
-  col = "steelblue",
-  las = 2,
-  cex.names = 0.85,
-  main = "Mean Tweedie Deviance",
-  ylab = "Deviance (Lower is Better)",
-)
-barplot(
-  results_df$Mean_RMSE,
-  names.arg = results_df$Model,
-  las = 2,
-  cex.names = 0.85,
-  col = "darkorange",
-  main = "Mean RMSE",
-  ylab = "RMSE (Lower is Better)",
-)
-filtered_results <- data.frame(
-  Model = c(
-    "Poisson + Gamma",
-    "Ridge Tweedie",
-    "LASSO Tweedie"
-  ),
-  Mean_Deviance = c(
-    mean(poisson_gamma_cv_dev),
-    mean(ridge_cv_dev),
-    mean(lasso_cv_dev)
-  ),
-  Mean_RMSE = c(
-    mean(poisson_gamma_cv_rmse),
-    mean(ridge_cv_rmse),
-    mean(lasso_cv_rmse)
-  )
-  
-)
-
-barplot(
-  filtered_results$Mean_Deviance,
-  names.arg = filtered_results$Model,
-  col = "steelblue",
-  las = 2,
-  cex.names = 0.85,
-  main = "Mean Tweedie Deviance",
-  ylab = "Deviance (Lower is Better)",
-)
-```
