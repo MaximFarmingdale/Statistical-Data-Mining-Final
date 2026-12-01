@@ -191,6 +191,7 @@ cat("Tweedie 5-Fold Mean Deviance:", mean(tweedie_cv_dev), "\n")
 cat("Tweedie 5-Fold Mean RMSE :", mean(tweedie_cv_rmse), "\n")
 ```
 To finish out this section we calculate the 5 fold score for tweedie model
+
 ### Regular poisson model
 ``` {r}
 poisson_gamma_cv_dev  <- numeric(5)
@@ -255,10 +256,171 @@ for (i in 1:5) {
 cat("Negative Binomial + Gamma 5-Fold Mean Deviance:", mean(nb_gamma_cv_dev), "\n")
 cat("Negative Binomial + Gamma 5-Fold Mean RMSE:", mean(nb_gamma_cv_rmse), "\n")
 ```
-### Foward and Backward subset tweedie
-``` {r}
+### Forward and Backward Subset Tweedie
+```{r forward-backward-tweedie}
+# Candidate predictors from the standard Tweedie model
+candidate_terms <- c(
+  "DrivAge", "VehAgeLog", "BonusMalusLimit", "DensityLog",
+  "VehPower", "VehBrand", "VehGas", "Region"
+)
 
+# Build a Tweedie formula for whichever predictors are selected
+make_tw_formula <- function(terms) {
+  rhs <- c(terms, "offset(log(Exposure))")
+  as.formula(paste("ClaimAmount ~", paste(rhs, collapse = " + ")))
+}
+
+# Calculate inner-fold Tweedie deviance for one predictor set
+inner_tw_deviance <- function(terms, data, inner_folds, p) {
+  deviance_scores <- numeric(3)
+  formula <- make_tw_formula(terms)
+
+  for (j in 1:3) {
+    inner_train <- data[inner_folds != j, ]
+    inner_valid <- data[inner_folds == j, ]
+
+    fit <- glm(
+      formula,
+      data = inner_train,
+      family = tweedie(var.power = p, link.power = 0)
+    )
+
+    predictions <- predict(fit, newdata = inner_valid, type = "response")
+
+    deviance_scores[j] <- mean(
+      tweedie.dev(inner_valid$ClaimAmount, predictions, power = p)
+    )
+  }
+
+  mean(deviance_scores)
+}
+
+# Greedy forward or backward search using inner-fold deviance
+select_tw_terms <- function(direction, data, inner_folds, p) {
+  if (direction == "forward") {
+    selected <- character(0)
+  } else {
+    selected <- candidate_terms
+  }
+
+  current_deviance <- inner_tw_deviance(
+    selected, data, inner_folds, p
+  )
+
+  repeat {
+    if (direction == "forward") {
+      remaining <- setdiff(candidate_terms, selected)
+      possible_sets <- lapply(remaining, function(term) c(selected, term))
+    } else {
+      possible_sets <- lapply(
+        selected,
+        function(term) setdiff(selected, term)
+      )
+    }
+
+    if (length(possible_sets) == 0) break
+
+    possible_deviances <- vapply(
+      possible_sets,
+      function(terms) {
+        inner_tw_deviance(terms, data, inner_folds, p)
+      },
+      numeric(1)
+    )
+
+    best <- which.min(possible_deviances)
+
+    # Stop if adding/removing a predictor does not improve deviance
+    if (possible_deviances[best] >= current_deviance) break
+
+    selected <- possible_sets[[best]]
+    current_deviance <- possible_deviances[best]
+  }
+
+  selected
+}
+
+# Store the five outer-fold scores for each method
+forward_cv_dev <- numeric(5)
+forward_cv_rmse <- numeric(5)
+backward_cv_dev <- numeric(5)
+backward_cv_rmse <- numeric(5)
+
+for (i in 1:5) {
+  # Use the existing outer folds from the standard Tweedie model
+  cv_train <- sub_dataset[folds != i, ]
+  cv_validation <- sub_dataset[folds == i, ]
+
+  # Make inner folds only from this outer training set
+  set.seed(100 + i)
+  inner_folds <- sample(rep(1:3, length.out = nrow(cv_train)))
+
+  # Forward selection: choose predictors, fit on outer training data
+  forward_terms <- select_tw_terms(
+    "forward", cv_train, inner_folds, best_p
+  )
+
+  forward_fit <- glm(
+    make_tw_formula(forward_terms),
+    data = cv_train,
+    family = tweedie(var.power = best_p, link.power = 0)
+  )
+
+  forward_predictions <- predict(
+    forward_fit,
+    newdata = cv_validation,
+    type = "response"
+  )
+
+  forward_cv_dev[i] <- mean(
+    tweedie.dev(
+      cv_validation$ClaimAmount,
+      forward_predictions,
+      power = best_p
+    )
+  )
+
+  forward_cv_rmse[i] <- sqrt(
+    mean((cv_validation$ClaimAmount - forward_predictions)^2)
+  )
+
+  # Backward selection: choose predictors, fit on outer training data
+  backward_terms <- select_tw_terms(
+    "backward", cv_train, inner_folds, best_p
+  )
+
+  backward_fit <- glm(
+    make_tw_formula(backward_terms),
+    data = cv_train,
+    family = tweedie(var.power = best_p, link.power = 0)
+  )
+
+  backward_predictions <- predict(
+    backward_fit,
+    newdata = cv_validation,
+    type = "response"
+  )
+
+  backward_cv_dev[i] <- mean(
+    tweedie.dev(
+      cv_validation$ClaimAmount,
+      backward_predictions,
+      power = best_p
+    )
+  )
+
+  backward_cv_rmse[i] <- sqrt(
+    mean((cv_validation$ClaimAmount - backward_predictions)^2)
+  )
+}
+
+cat("Forward Tweedie mean deviance:", mean(forward_cv_dev), "\n")
+cat("Forward Tweedie mean RMSE:", mean(forward_cv_rmse), "\n")
+cat("Backward Tweedie mean deviance:", mean(backward_cv_dev), "\n")
+cat("Backward Tweedie mean RMSE:", mean(backward_cv_rmse), "\n")
 ```
+
+
 ### Ridge tweedie
 ``` {r}
 set.seed(123)
@@ -356,6 +518,8 @@ cat("LASSO 5-Fold Mean RMSE :", mean(lasso_cv_rmse), "\n")
 results_df <- data.frame(
   Model = c(
     "Standard Tweedie",
+    "Forward Tweedie",
+    "Backward Tweedie",
     "Poisson + Gamma",
     "NegBin + Gamma",
     "Ridge Tweedie",
@@ -363,6 +527,8 @@ results_df <- data.frame(
   ),
   Mean_Deviance = c(
     mean(tweedie_cv_dev),
+    mean(forward_cv_dev),
+    mean(backward_cv_dev),
     mean(poisson_gamma_cv_dev),
     mean(nb_gamma_cv_dev),
     mean(ridge_cv_dev),
@@ -370,12 +536,13 @@ results_df <- data.frame(
   ),
   Mean_RMSE = c(
     mean(tweedie_cv_rmse),
+    mean(forward_cv_rmse),
+    mean(backward_cv_rmse),
     mean(poisson_gamma_cv_rmse),
     mean(nb_gamma_cv_rmse),
     mean(ridge_cv_rmse),
     mean(lasso_cv_rmse)
   )
-  
 )
 par(mfrow = c(1, 3), mar = c(8, 4, 3, 1))
 barplot(
