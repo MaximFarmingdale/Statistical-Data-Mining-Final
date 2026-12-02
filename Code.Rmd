@@ -27,7 +27,7 @@ total_data <- subset(total_data, Exposure > 0)
 count <- nrow(total_data)
 ```
 ### Bonus Malus
-Bonus Malus is a measure by the french government to measure the risk of the driver. All driver start at 100 and for each year someone does not have an accident it is multiplied by .95. The lowest score is 50. After every responsible accident the score is multiplied by 1.25. The lowest the score can go is 50 and the highest is 3.5. your score is considered a bonus if it is below 100 and a malus if it is higher than one.
+Bonus Malus is a measure by the french government to measure the risk of the driver. All driver start at 100 and for each year someone does not have an accident it is multiplied by .95. After every responsible accident the score is multiplied by 1.25. The lowest the score can go is 50 and the highest is 350. Your score is considered a bonus if it is below 100 and a malus if it is higher than 100.
 https://www.service-public.gouv.fr/particuliers/vosdroits/F2655?lang=en
 
 ``` {r}
@@ -40,45 +40,46 @@ summarize_continuous <- function(df, var_name) {
   cat("The max is ", max(x, na.rm = TRUE), "\n")
   cat("The variance is ", var(x, na.rm = TRUE), "\n")
   par(mfrow = c(1, 2))
+  par(mfrow = c(1, 2), mar = c(3, 4.5, 3, 1.5))
+
   boxplot(x,
-          main = paste("Distribution of", var_name),
-          ylab = var_name,
-          col = "lightblue")
+        main = paste("Distribution of", var_name),
+        ylab = var_name,
+        col = "lightblue",
+        cex.main = 0.95)
+
   boxplot(log1p(x),
-          main = paste("Log-Transformed:", var_name),
-          ylab = paste0("log(", var_name, " + 1)"),
-          col = "lightgreen")
+        main = paste("Log-Transformed:", var_name),
+        ylab = paste0("log(", var_name, " + 1)"),
+        col = "lightgreen",
+        cex.main = 0.95)
 }
 summarize_continuous(total_data, "BonusMalus")
 cat("The percent of drivers at 50 BonusMalus is ", (sum(total_data$BonusMalus == 50, na.rm = TRUE) / nrow(total_data)) * 100, "%\n", sep = "")
+cat("The percent of drivers at 51-100 BonusMalus is ", (sum(total_data$BonusMalus >= 51 & total_data$BonusMalus <= 100, na.rm = TRUE) / nrow(total_data)) * 100, "%\n", sep = "")
+cat("The percent of drivers at 100+ BonusMalus is ", (sum(total_data$BonusMalus >100, na.rm = TRUE) / nrow(total_data)) * 100, "%\n", sep = "")
+total_data$BonusMalusClass <- cut(
+  total_data$BonusMalus,
+  breaks = c(-Inf, 50, 100, Inf),
+  labels = c("Good", "Moderate", "Bad"),
+  right = TRUE
+)
 
 ```
-The majority of drivers have a BonusMalus of 50, We will then use 50 as a class for a good score, 50-100 as a moderate score and > 100 as a bad score
-### Exposure
-``` {r}
-boxplot(total_data$Exposure,
-        main = "Distibution of Exposure",
-        ylab = "Exposure",
-        col = "lightblue")
-cat("The mean is ", mean(total_data$Exposure), "\n")
-cat("The median is ", median(total_data$Exposure), "\n")
-cat("The max is ", max(total_data$Exposure), "\n")
-cat("The variance is ", var(total_data$Exposure), "\n")
-```
+The majority of drivers have a BonusMalus of 50, We will then use 50 as a class for a good score, 50-100 as a moderate score and > 100 as a bad score. No drivers have the maximum score of 350.
 ### Continuous Data
 ``` {r}
 
-cont_vars <- c("DrivAge", "VehAge", "ClaimAmount", "Density", "VehPower")
+cont_vars <- c("DrivAge", "VehAge", "ClaimAmount", "Density", "VehPower", "Exposure", "ClaimNb")
 
 for (v in cont_vars) {
   summarize_continuous(total_data, v)
 }
 ```
-VehAge and Density seem to have very right skewed box plot which improve greatly after a log transformation. BonusMalus is right shewed in both the normal and log transformed box plots, Looking at a Swiss Actuarial Society paper(page 13) it seems that their approach to BonusMalus was to cap it at 150. 
+VehAge and Density seem to have very right skewed box plot which improve greatly after a log transformation.
 ``` {r}
 total_data$VehAgeLog <- log(total_data$VehAge +1)
 total_data$DensityLog <- log(total_data$Density + 1)
-total_data$BonusMalusLimit <- pmin(total_data$BonusMalus, 150)
 ```
 ### Categorical Data
 ``` {r}
@@ -100,11 +101,20 @@ summarize_categorical <- function(df, var_name) {
   
   print(summary_df, row.names = FALSE)
 }
-cat_vars <- c("Area", "VehBrand", "VehGas", "Region", "ClaimNb")
+cat_vars <- c("Area", "VehBrand", "VehGas", "Region")
 
 for (v in cat_vars) {
   summarize_categorical(total_data, v)
 }
-```
-  Area is a categorical variable with highly rural areas being the first few letters such as A and B and highly urban areas as E, F being the last letter and the letters in between representing the inbetween those categories Area B has a much higher rate of claim amounts while most other areas are similar in that aspect. Claim rates seem to generally increase as the area gets more urban. 
+boxplot(DensityLog ~ Area, data = total_data, main = "DensityLog by Area")
 
+# Check GVIF using a quick linear proxy
+vif_check <- lm(as.numeric(BonusMalusClass) ~ Area + DensityLog + DrivAge + VehAgeLog + VehPower, data = total_data)
+car::vif(vif_check)
+```
+Area and Density model the same aspect of how urban or rural an area is. We will therefore leave out Area. 
+### Logistic regression
+### KNN 
+### LDA 
+### QDA 
+### Naive Bayes 
