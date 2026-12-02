@@ -113,8 +113,288 @@ vif_check <- lm(as.numeric(BonusMalusClass) ~ Area + DensityLog + DrivAge + VehA
 car::vif(vif_check)
 ```
 Area and Density model the same aspect of how urban or rural an area is. We will therefore leave out Area. 
-### Logistic regression
-### KNN 
-### LDA 
-### QDA 
-### Naive Bayes 
+
+### Preparing Data for Classification Models
+```{r}
+set.seed(123)
+# Select variables for modeling
+model_data <- total_data[, c(
+  "BonusMalusClass",
+  "DrivAge",
+  "VehAgeLog",
+  "DensityLog",
+  "VehPower",
+  "Exposure",
+  "VehGas",
+  "VehBrand",
+  "Region"
+)]
+
+# Remove missing observations
+model_data <- na.omit(model_data)
+
+# Make categorical variables factors
+model_data$BonusMalusClass <- factor(
+  model_data$BonusMalusClass,
+  levels = c("Good", "Moderate", "Bad")
+)
+
+model_data$VehGas <- as.factor(model_data$VehGas)
+model_data$VehBrand <- as.factor(model_data$VehBrand)
+model_data$Region <- as.factor(model_data$Region)
+
+# Take a sample of 100,000 observations
+sample_rows <- sample(
+  seq_len(nrow(model_data)),
+  min(100000, nrow(model_data))
+)
+
+model_data <- model_data[sample_rows, ]
+
+# Stratified 70/30 train-test split
+train_index <- createDataPartition(
+  model_data$BonusMalusClass,
+  p = 0.70,
+  list = FALSE
+)
+
+train_data <- model_data[train_index, ]
+test_data <- model_data[-train_index, ]
+
+# Check class proportions
+table(train_data$BonusMalusClass)
+prop.table(table(train_data$BonusMalusClass))
+
+table(test_data$BonusMalusClass)
+```
+
+### Logistic Regression
+```{r}
+### Logistic Regression
+
+logistic_model <- multinom(
+  BonusMalusClass ~ DrivAge + VehAgeLog +
+    DensityLog + VehPower + Exposure +
+    VehGas + VehBrand + Region,
+  data = train_data,
+  weights = 1 / as.numeric(
+    table(train_data$BonusMalusClass)[train_data$BonusMalusClass]
+  ),
+  maxit = 500,
+  trace = FALSE
+)
+
+# Model summary
+summary(logistic_model)
+
+# Predictions
+logistic_pred <- predict(
+  logistic_model,
+  newdata = test_data,
+  type = "class"
+)
+
+# Confusion matrix
+logistic_cm <- confusionMatrix(
+  factor(logistic_pred, levels = levels(test_data$BonusMalusClass)),
+  test_data$BonusMalusClass
+)
+
+logistic_cm
+```
+
+### LDA
+```{r}
+
+lda_model <- lda(
+  BonusMalusClass ~ DrivAge + VehAgeLog +
+    DensityLog + VehPower + Exposure +
+    VehGas + VehBrand + Region,
+  data = train_data,
+  prior = c(1/3, 1/3, 1/3)
+)
+
+# Model results
+lda_model
+
+# Predictions
+lda_pred <- predict(
+  lda_model,
+  newdata = test_data
+)$class
+
+# Confusion matrix
+lda_cm <- confusionMatrix(
+  factor(lda_pred, levels = levels(test_data$BonusMalusClass)),
+  test_data$BonusMalusClass
+)
+
+lda_cm
+```
+
+### QDA
+```{r}
+qda_model <- qda(
+  BonusMalusClass ~ DrivAge + VehAgeLog +
+    DensityLog + VehPower + Exposure,
+  data = train_data,
+  prior = c(1/3, 1/3, 1/3)
+)
+
+# Model results
+qda_model
+
+# Predictions
+qda_pred <- predict(
+  qda_model,
+  newdata = test_data
+)$class
+
+# Confusion matrix
+qda_cm <- confusionMatrix(
+  factor(qda_pred, levels = levels(test_data$BonusMalusClass)),
+  test_data$BonusMalusClass
+)
+
+qda_cm
+```
+
+### KNN
+```{r}
+# Create predictor matrices
+x_train <- model.matrix(
+  BonusMalusClass ~ .,
+  data = train_data
+)[, -1]
+
+x_test <- model.matrix(
+  BonusMalusClass ~ .,
+  data = test_data
+)[, -1]
+
+# Standardize using training data
+train_means <- colMeans(x_train)
+train_sds <- apply(x_train, 2, sd)
+
+# Remove predictors with zero variance
+keep <- train_sds > 0
+
+x_train <- x_train[, keep, drop = FALSE]
+x_test <- x_test[, keep, drop = FALSE]
+
+train_means <- train_means[keep]
+train_sds <- train_sds[keep]
+
+x_train_scaled <- scale(
+  x_train,
+  center = train_means,
+  scale = train_sds
+)
+
+x_test_scaled <- scale(
+  x_test,
+  center = train_means,
+  scale = train_sds
+)
+
+# Balance training data by downsampling
+knn_train <- downSample(
+  x = as.data.frame(x_train_scaled),
+  y = train_data$BonusMalusClass,
+  yname = "BonusMalusClass"
+)
+
+knn_x <- as.matrix(
+  knn_train[, -ncol(knn_train)]
+)
+
+knn_y <- knn_train$BonusMalusClass
+
+# Fit KNN model
+set.seed(123)
+
+knn_pred <- knn(
+  train = knn_x,
+  test = x_test_scaled,
+  cl = knn_y,
+  k = 15
+)
+
+# Confusion matrix
+knn_cm <- confusionMatrix(
+  factor(knn_pred, levels = levels(test_data$BonusMalusClass)),
+  test_data$BonusMalusClass
+)
+
+knn_cm
+```
+
+### Naive Bayes
+```{r}
+
+nb_model <- naiveBayes(
+  BonusMalusClass ~ DrivAge + VehAgeLog +
+    DensityLog + VehPower + Exposure +
+    VehGas + VehBrand + Region,
+  data = train_data,
+  laplace = 1,
+  prior = c(1/3, 1/3, 1/3)
+)
+
+# Model results
+nb_model
+
+# Predictions
+nb_pred <- predict(
+  nb_model,
+  newdata = test_data
+)
+
+# Confusion matrix
+nb_cm <- confusionMatrix(
+  factor(nb_pred, levels = levels(test_data$BonusMalusClass)),
+  test_data$BonusMalusClass
+)
+
+nb_cm
+```
+
+### Model Comparison
+```{r}
+model_comparison <- data.frame(
+  Model = c(
+    "Logistic Regression",
+    "LDA",
+    "QDA",
+    "KNN",
+    "Naive Bayes"
+  ),
+
+  Accuracy = c(
+    logistic_cm$overall["Accuracy"],
+    lda_cm$overall["Accuracy"],
+    qda_cm$overall["Accuracy"],
+    knn_cm$overall["Accuracy"],
+    nb_cm$overall["Accuracy"]
+  ),
+
+  Balanced_Accuracy = c(
+    mean(logistic_cm$byClass[, "Balanced Accuracy"], na.rm = TRUE),
+    mean(lda_cm$byClass[, "Balanced Accuracy"], na.rm = TRUE),
+    mean(qda_cm$byClass[, "Balanced Accuracy"], na.rm = TRUE),
+    mean(knn_cm$byClass[, "Balanced Accuracy"], na.rm = TRUE),
+    mean(nb_cm$byClass[, "Balanced Accuracy"], na.rm = TRUE)
+  )
+)
+
+# Display results
+print(model_comparison)
+
+# Order models by balanced accuracy
+model_comparison <- model_comparison[
+  order(-model_comparison$Balanced_Accuracy),
+]
+
+print(model_comparison)
+```
+
