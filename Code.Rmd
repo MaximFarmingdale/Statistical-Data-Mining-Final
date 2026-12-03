@@ -9,9 +9,12 @@ output: pdf_document
 ```{r setup, include=FALSE}
 library(MASS)
 library(car)
+library(ggplot2)
 library(corrplot)
+library(class)    #for knn
 library(nnet)     # For multinomial logistic regression
 library(caret)    # For stratified train/test splitting and confusion matrices
+library(e1071)    # for naive bayes
 knitr::opts_chunk$set(echo = TRUE)
 ```
 # Final Project
@@ -183,7 +186,12 @@ logistic_model <- multinom(
   maxit = 500,
   trace = FALSE
 )
+s <- summary(logistic_model)
 
+# Calculate z-scores and two-tailed p-values
+z <- s$coefficients / s$standard.errors
+p_values <- (1 - pnorm(abs(z), 0, 1)) * 2
+print(round(t(p_values), 4))
 # Model summary
 summary(logistic_model)
 
@@ -327,6 +335,33 @@ knn_cm <- confusionMatrix(
 )
 
 knn_cm
+m_df <- as.data.frame(knn_cm$table)
+cm_df$Total <- ave(cm_df$Freq, cm_df$Reference, FUN = sum)
+cm_df$Pct <- (cm_df$Freq / cm_df$Total) * 100
+cm_df$Label <- sprintf("%.1f%%\n(%s)", cm_df$Pct, format(cm_df$Freq, big.mark = ","))
+
+# Reverse factor levels for the y-axis using Base R (no desc() needed)
+cm_df$Prediction <- factor(cm_df$Prediction, levels = rev(levels(cm_df$Prediction)))
+
+# Plot heatmap
+ggplot(cm_df, aes(x = Reference, y = Prediction, fill = Pct)) +
+  geom_tile(color = "white", linewidth = 1.2) +
+  geom_text(aes(label = Label), size = 4.5, fontface = "bold", color = "black") +
+  scale_fill_gradient(low = "#f7fbff", high = "#4292c6", name = "Recall (%)") +
+  labs(
+    title = "KNN (k = 15) Confusion Matrix",
+    subtitle = sprintf("Overall Accuracy: %.1f%% | Balanced Accuracy (Bad): %.1f%%",
+                       knn_cm$overall["Accuracy"] * 100,
+                       knn_cm$byClass["Class: Bad", "Balanced Accuracy"] * 100),
+    x = "Actual Class (Reference)",
+    y = "Predicted Class"
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    panel.grid = element_blank(),
+    axis.text = element_text(face = "bold"),
+    plot.title = element_text(face = "bold")
+  )
 ```
 
 ### Naive Bayes
@@ -387,8 +422,6 @@ model_comparison <- data.frame(
   )
 )
 
-# Display results
-print(model_comparison)
 
 # Order models by balanced accuracy
 model_comparison <- model_comparison[
